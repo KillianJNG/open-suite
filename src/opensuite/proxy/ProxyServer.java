@@ -589,7 +589,8 @@ public class ProxyServer {
             }
             tunnelService = new HttpService(host, port, true);
             if (pointsAtAListener(host, port)) { writeError(out, "a request for one of this proxy's own listeners (" + host + ":" + port + ") is not forwarded; its web interface is at http://opensuite"); return; }
-            if (TlsPassThrough.matches(TlsPassThrough.entries(ctx.settings()), host, port)) {
+            if ((TlsLabPolicy.enabled() && !TlsLabPolicy.allows(host, port))
+                    || TlsPassThrough.matches(TlsPassThrough.entries(ctx.settings()), host, port)) {
                 passThrough(host, port, in, out);
                 return;
             }
@@ -598,7 +599,7 @@ public class ProxyServer {
 
             SSLContext sslCtx;
             try {
-                sslCtx = ca.contextFor(host, cfg);
+                sslCtx = TlsLabPolicy.enabled() ? TlsLabPolicy.contextFor(host, cfg) : ca.contextFor(host, cfg);
             } catch (Exception e) {
                 // A listener pointed at a certificate that cannot be loaded
                 // would otherwise fail every connection silently.
@@ -675,7 +676,7 @@ public class ProxyServer {
             tunnelService = new HttpService(host, port, true);
             if (pointsAtAListener(host, port)) { Debug.log("invisible TLS for this proxy's own listener " + host + ":" + port + " not forwarded"); return; }
             InputStream fromClient = new SequenceInputStream(new ByteArrayInputStream(hello), raw);
-            if (TlsPassThrough.matches(TlsPassThrough.entries(ctx.settings()), host, port)) {
+            if (TlsLabPolicy.enabled() || TlsPassThrough.matches(TlsPassThrough.entries(ctx.settings()), host, port)) {
                 serving();   // a relay in use is not waiting for the client to speak
                 relay(host, port, fromClient, client.getOutputStream());
                 return;
@@ -1188,6 +1189,7 @@ public class ProxyServer {
      */
     private boolean record(LogEntry entry, HttpService svc, HttpMessage request) {
         if (dontLog) return false;
+        if (TlsLabPolicy.enabled() && (!svc.secure() || !TlsLabPolicy.allows(svc.host(), svc.port()))) return false;
         boolean inScope = ctx.scope().isEmpty() || ctx.scope().isInScope(svc, request.path());
         if (!inScope && !logOutOfScope) return false;
         ctx.store().add(entry);
